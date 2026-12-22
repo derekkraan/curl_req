@@ -421,7 +421,7 @@ defmodule CurlReq.Request do
       iex> request.compression
       :br
   """
-  @spec put_compression(__MODULE__.t(), compression() | [content_coding()] | boolean() | nil) ::
+  @spec put_compression(__MODULE__.t(), compression() | [content_coding(), ...] | boolean() | nil) ::
           __MODULE__.t()
   def put_compression(%__MODULE__{} = request, nil), do: request
 

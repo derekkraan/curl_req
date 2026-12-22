@@ -69,11 +69,11 @@ defmodule CurlReq do
     end)
   end
 
-  # Req 0.8 turned some request steps into step wrappers. Of those, only `Req.Decompress`
-  # changes something we render (`accept-encoding`), so run it with a `next` that returns the
-  # request as the accumulator instead of sending it.
-  @compile {:no_warn_undefined, Req.Decompress}
-  defp run_step(Req.Decompress = wrapper, req) do
+  # Req 0.8 turned some request steps into step wrappers. `Req.Auth` and `Req.Decompress` change
+  # the outgoing request, so run them with a `next` that returns the request as the accumulator
+  # instead of sending it.
+  @compile {:no_warn_undefined, [Req.Auth, Req.Decompress]}
+  defp run_step(wrapper, req) when wrapper in [Req.Auth, Req.Decompress] do
     next = fn req, _acc, _fun, state -> {:ok, %Req.Response{}, req, state} end
     {:ok, _resp, req, _state} = wrapper.stream(req, nil, nil, [], next)
     req
@@ -100,6 +100,7 @@ defmodule CurlReq do
     * `except: [atom()]`: A list of step names as atoms and these steps will be excluded from the executed steps
 
     Step names come from Req and can differ between versions, e.g. `:compressed` is called `:decompress` since Req 0.8.
+    Leaving that step out does not remove `--compressed` when the request has `compressed: true`.
   - `flags`: Specify the style the argument flags are constructed. Can either be `:short` or `:long`, Default: `:short`
   - `flavor` or `flavour`: With the `:curl` flavor (the default) it will try to use native curl representations for compression, auth and will use the native user agent. 
   If flavor is set to `:req` the headers will not be modified and the curl command is constructed to stay as true as possible to the original `Req.Request`

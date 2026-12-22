@@ -119,6 +119,27 @@ defmodule CurlReqTest do
                |> CurlReq.to_curl(run_steps: [only: [:wrapper]])
     end
 
+    test "later steps see the authorization header" do
+      check_auth = fn req ->
+        [authorization] = Req.Request.get_header(req, "authorization")
+        Req.Request.put_header(req, "x-authorization", authorization)
+      end
+
+      assert ~s(curl --compressed -u user:pass -H "x-authorization: Basic dXNlcjpwYXNz" -X GET https://example.com) ==
+               Req.new(url: "https://example.com", auth: {:basic, "user:pass"}, compressed: true)
+               |> Req.Request.append_request_steps(check_auth: check_auth)
+               |> CurlReq.to_curl()
+    end
+
+    @tag skip:
+           "#{CurlReq.req_version()}" in ~w(0.7.0 0.7.1 0.7.2 0.8.0-rc.0) &&
+             "this Req version sends a GET with a body as POST"
+    test "GET with a body" do
+      assert ~S(curl -H "accept: application/json" -H "content-type: application/json" -d "{\"key\":\"val\"}" -X GET https://example.com) ==
+               Req.new(url: "https://example.com", json: %{key: "val"})
+               |> CurlReq.to_curl(run_steps: [only: [:encode_body]])
+    end
+
     test "header" do
       assert ~s(curl --compressed -H "my-header: foo" -X GET https://example.com) ==
                Req.new(
