@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Enhancements
+
+- Support Req 0.7 and 0.8 (tested with `0.8.0-rc.0`)
+- `accept-encoding` headers with several supported values, like `zstd, gzip`, are recognized as compression
+- On Req 0.8 the `:compressed` step is called `:decompress`, which matters for the `run_steps` option of `to_curl/2`
+
+### Bugfixes
+
+- `from_curl/1` no longer prepends its own `auth`, `compressed` and `redirect` steps, `Req.new/0` already has them. The extra steps do not exist in Req 0.8
+- `to_curl/2` keeps an `accept-encoding` header with several values when `compressed: false` is set
+- Removed the unused internal `CurlReq.Macro` module
+
 ## 0.100.1
 
 ### Enhancements

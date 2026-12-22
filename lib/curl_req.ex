@@ -1,12 +1,6 @@
 defmodule CurlReq do
   @req_version :application.get_key(:req, :vsn) |> elem(1)
 
-  # Depends on the Req and OTP version (e.g. "gzip" or "zstd, gzip")
-  @req_accept_encoding Req.new(compressed: true)
-                       |> Req.Steps.compressed()
-                       |> Req.Request.get_header("accept-encoding")
-                       |> Enum.join(", ")
-
   @flag_docs CurlReq.Curl.flags()
              |> Enum.map(fn
                {long, nil} -> "* `--#{long}`"
@@ -65,7 +59,7 @@ defmodule CurlReq do
       step in steps
     end)
     |> Enum.reduce(req, fn {step_name, step}, req ->
-      case step.(req) do
+      case run_step(step, req) do
         {_req, _response_or_error} ->
           raise "The request was stopped by #{step_name} request_step."
 
@@ -74,6 +68,21 @@ defmodule CurlReq do
       end
     end)
   end
+
+  # Req 0.8 turned some request steps into step wrappers. Of those, only `Req.Decompress`
+  # changes something we render (`accept-encoding`), so run it with a `next` that returns the
+  # request as the accumulator instead of sending it.
+  @compile {:no_warn_undefined, Req.Decompress}
+  defp run_step(Req.Decompress = wrapper, req) do
+    next = fn req, _acc, _fun, state -> {:ok, %Req.Response{}, req, state} end
+    {:ok, _resp, req, _state} = wrapper.stream(req, nil, nil, [], next)
+    req
+  end
+
+  # Other wrappers are skipped, they would expect a response
+  defp run_step(wrapper, req) when is_atom(wrapper) or is_function(wrapper, 5), do: req
+
+  defp run_step(step, req), do: step.(req)
 
   @doc """
   Transforms a Req request into a curl command.
@@ -89,6 +98,8 @@ defmodule CurlReq do
     * `false`: Run no steps
     * `only: [atom()]`: A list of step names as atoms and only they will be executed
     * `except: [atom()]`: A list of step names as atoms and these steps will be excluded from the executed steps
+
+    Step names come from Req and can differ between versions, e.g. `:compressed` is called `:decompress` since Req 0.8.
   - `flags`: Specify the style the argument flags are constructed. Can either be `:short` or `:long`, Default: `:short`
   - `flavor` or `flavour`: With the `:curl` flavor (the default) it will try to use native curl representations for compression, auth and will use the native user agent. 
   If flavor is set to `:req` the headers will not be modified and the curl command is constructed to stay as true as possible to the original `Req.Request`
@@ -99,9 +110,9 @@ defmodule CurlReq do
       ...> |> CurlReq.to_curl()
       ~S(curl --compressed -X GET https://www.example.com)
 
-      iex> Req.new(url: URI.parse("https://www.example.com"), compressed: true)
+      iex> Req.new(url: URI.parse("https://www.example.com"), headers: %{"accept-encoding" => "gzip"})
       ...> |> CurlReq.to_curl(flags: :long, flavor: :req)
-      ~S(curl --header "accept-encoding: #{@req_accept_encoding}" --user-agent "req/#{@req_version}" --request GET https://www.example.com)
+      ~S(curl --header "accept-encoding: gzip" --user-agent "req/#{@req_version}" --request GET https://www.example.com)
 
       iex> Req.new(url: "https://www.example.com")
       ...> |> CurlReq.to_curl(run_steps: [except: [:compressed]])

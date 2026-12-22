@@ -16,6 +16,12 @@ jobs:
           - elixir_version: '1.18'
             otp_version: '27.2'
             lint: true
+          - elixir_version: '1.18.4-otp-27'
+            otp_version: '28.0'
+            req_0_8: true
+          - elixir_version: '1.18'
+            otp_version: '27.2'
+            req_0_8: true
           - elixir_version: '1.17'
             otp_version: '27.0'
           - elixir_version: '1.17'
@@ -32,7 +38,7 @@ jobs:
             otp_version: '25.3.2.12'
             req_0_4: true
 
-    name: Elixir ${{ matrix.elixir_version}} - OTP ${{ matrix.otp_version }} ${{ matrix.lint && '- Lint' }} ${{ matrix.req_0_4 && '- Req 0.4' }}
+    name: Elixir ${{ matrix.elixir_version}} - OTP ${{ matrix.otp_version }} ${{ matrix.lint && '- Lint' }} ${{ matrix.req_0_4 && '- Req 0.4' }} ${{ matrix.req_0_8 && '- Req 0.8' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +61,9 @@ jobs:
 
       - run: cp blend/req_0_4.mix.lock mix.lock
         if: ${{ matrix.req_0_4 }}
+
+      - run: cp blend/req_0_8.mix.lock mix.lock
+        if: ${{ matrix.req_0_8 }}
 
       - run: mix deps.get --check-locked
 
