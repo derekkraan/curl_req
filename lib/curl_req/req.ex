@@ -14,7 +14,8 @@ defmodule CurlReq.Req do
       |> put_header(req)
       |> CurlReq.Request.put_auth(req.options[:auth])
       |> CurlReq.Request.put_redirect(req.options[:redirect])
-      |> CurlReq.Request.put_compression(req.options[:compressed])
+      # `compressed: false` must not discard an accept-encoding header set by hand
+      |> CurlReq.Request.put_compression(req.options[:compressed] || nil)
       |> CurlReq.Request.put_body(req.body)
       |> CurlReq.Request.put_url(req.url)
       |> CurlReq.Request.put_method(req.method)
@@ -122,47 +123,18 @@ defmodule CurlReq.Req do
         req
       end
 
+    # `Req.new/0` already comes with the steps for these options
     req =
       case request.auth do
-        :none ->
-          req
-
-        auth ->
-          req
-          |> Req.Request.register_options([:auth])
-          |> Req.Request.prepend_request_steps(auth: &Req.Steps.auth/1)
-          |> Req.merge(auth: auth)
+        :none -> req
+        auth -> Req.merge(req, auth: auth)
       end
 
     req =
-      case request.compression do
-        :none ->
-          req
-          |> Req.Request.register_options([:compressed])
-          |> Req.Request.prepend_request_steps(compressed: &Req.Steps.compressed/1)
-          |> Req.merge(compressed: false)
-
-        _ ->
-          req
-          |> Req.Request.register_options([:compressed])
-          |> Req.Request.prepend_request_steps(compressed: &Req.Steps.compressed/1)
-          |> Req.merge(compressed: true)
-      end
-
-    req =
-      case request.redirect do
-        false ->
-          req
-          |> Req.Request.register_options([:redirect])
-          |> Req.Request.prepend_response_steps(redirect: &Req.Steps.redirect/1)
-          |> Req.merge(redirect: false)
-
-        _ ->
-          req
-          |> Req.Request.register_options([:redirect])
-          |> Req.Request.prepend_response_steps(redirect: &Req.Steps.redirect/1)
-          |> Req.merge(redirect: true)
-      end
+      Req.merge(req,
+        compressed: request.compression != :none,
+        redirect: request.redirect != false
+      )
 
     req =
       for {key, values} <- request.headers, value <- List.wrap(values), reduce: req do

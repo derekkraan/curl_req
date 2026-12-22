@@ -73,12 +73,13 @@ defmodule CurlReqTest do
 
     test "formdata flags get set with correct headers and body" do
       assert Req.new(
+               method: :post,
                url: "http://example.com",
                form: [key1: "value1", key2: "value2"],
                compressed: true
              )
              |> CurlReq.to_curl() ==
-               ~S|curl --compressed -H "content-type: application/x-www-form-urlencoded" -d "key1=value1&key2=value2" -X GET http://example.com|
+               ~S|curl --compressed -H "content-type: application/x-www-form-urlencoded" -d "key1=value1&key2=value2" -X POST http://example.com|
     end
 
     test "works when body is iodata" do
@@ -97,6 +98,46 @@ defmodule CurlReqTest do
       assert "curl --compressed -X GET https://example.com" ==
                Req.new(url: "https://example.com", compressed: true)
                |> CurlReq.to_curl()
+    end
+
+    test "accept-encoding header is kept with `compressed: false`" do
+      assert "curl --compressed -X GET https://example.com" ==
+               Req.new(
+                 url: "https://example.com",
+                 headers: %{"accept-encoding" => "gzip, br"},
+                 compressed: false
+               )
+               |> CurlReq.to_curl()
+    end
+
+    test "step wrappers are skipped" do
+      wrapper = fn req, acc, fun, state, next -> next.(req, acc, fun, state) end
+
+      assert "curl -X GET https://example.com" ==
+               Req.new(url: "https://example.com")
+               |> Req.Request.append_request_steps(wrapper: wrapper)
+               |> CurlReq.to_curl(run_steps: [only: [:wrapper]])
+    end
+
+    test "later steps see the authorization header" do
+      check_auth = fn req ->
+        [authorization] = Req.Request.get_header(req, "authorization")
+        Req.Request.put_header(req, "x-authorization", authorization)
+      end
+
+      assert ~s(curl --compressed -u user:pass -H "x-authorization: Basic dXNlcjpwYXNz" -X GET https://example.com) ==
+               Req.new(url: "https://example.com", auth: {:basic, "user:pass"}, compressed: true)
+               |> Req.Request.append_request_steps(check_auth: check_auth)
+               |> CurlReq.to_curl()
+    end
+
+    @tag skip:
+           "#{CurlReq.req_version()}" in ~w(0.7.0 0.7.1 0.7.2 0.8.0-rc.0) &&
+             "this Req version sends a GET with a body as POST"
+    test "GET with a body" do
+      assert ~S(curl -H "accept: application/json" -H "content-type: application/json" -d "{\"key\":\"val\"}" -X GET https://example.com) ==
+               Req.new(url: "https://example.com", json: %{key: "val"})
+               |> CurlReq.to_curl(run_steps: [only: [:encode_body]])
     end
 
     test "header" do
@@ -120,7 +161,9 @@ defmodule CurlReqTest do
     end
 
     test "req flavor with explicit headers" do
-      assert ~s|curl -H "accept-encoding: gzip" -A "req/#{req_version()}" -X GET https://example.com| ==
+      accept_encoding = req_accept_encoding()
+
+      assert ~s|curl -H "accept-encoding: #{accept_encoding}" -A "req/#{req_version()}" -X GET https://example.com| ==
                Req.new(url: "https://example.com", compressed: true)
                |> CurlReq.to_curl(flavor: :req)
     end
@@ -198,8 +241,8 @@ defmodule CurlReqTest do
     end
 
     test "include `encode_body` does not run `compressed` or other steps" do
-      assert ~S(curl -H "accept: application/json" -H "content-type: application/json" -d "{\"key\":\"val\"}" -X GET https://example.com) ==
-               Req.new(url: "https://example.com", json: %{key: "val"})
+      assert ~S(curl -H "accept: application/json" -H "content-type: application/json" -d "{\"key\":\"val\"}" -X POST https://example.com) ==
+               Req.new(method: :post, url: "https://example.com", json: %{key: "val"})
                |> CurlReq.to_curl(run_steps: [only: [:encode_body]])
     end
 
@@ -536,6 +579,47 @@ defmodule CurlReqTest do
     end
   end
 
+  describe "from_curl, sending the request" do
+    test "with auth, compression and redirect" do
+      plug = fn
+        %{request_path: "/old"} = conn ->
+          conn
+          |> Plug.Conn.put_resp_header("location", "/new")
+          |> Plug.Conn.send_resp(302, "")
+
+        conn ->
+          [authorization] = Plug.Conn.get_req_header(conn, "authorization")
+          [_accept_encoding] = Plug.Conn.get_req_header(conn, "accept-encoding")
+          Plug.Conn.send_resp(conn, 200, authorization)
+      end
+
+      response =
+        from_curl("curl -L -u user:pass --compressed http://example.com/old")
+        |> Req.merge(plug: plug)
+        |> Req.request!()
+
+      assert response.status == 200
+      assert response.body == "Basic " <> Base.encode64("user:pass")
+    end
+
+    test "without --compressed and -L" do
+      plug = fn conn ->
+        assert Plug.Conn.get_req_header(conn, "accept-encoding") == []
+
+        conn
+        |> Plug.Conn.put_resp_header("location", "/new")
+        |> Plug.Conn.send_resp(302, "")
+      end
+
+      response =
+        from_curl("curl http://example.com/old")
+        |> Req.merge(plug: plug)
+        |> Req.request!()
+
+      assert response.status == 302
+    end
+  end
+
   describe "newlines" do
     test "sigil_CURL supports newlines" do
       ~CURL"""
@@ -621,5 +705,16 @@ defmodule CurlReqTest do
         CurlReq.Curl.decode(~s(curl --foo https://example.com))
       end
     end
+  end
+
+  # The accept-encoding Req sends for `compressed: true` differs by Req and OTP version
+  # (e.g. "gzip" or "zstd, gzip"), so ask Req instead of hardcoding it.
+  defp req_accept_encoding do
+    plug = fn conn ->
+      [accept_encoding] = Plug.Conn.get_req_header(conn, "accept-encoding")
+      Plug.Conn.send_resp(conn, 200, accept_encoding)
+    end
+
+    Req.get!("http://example.com", compressed: true, plug: plug).body
   end
 end

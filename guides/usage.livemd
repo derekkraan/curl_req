@@ -34,7 +34,7 @@ Let's see if `CurlReq` can understand a more complex cURL command
 ~CURL(curl -H "Accept-Encoding: gzip" -H "User-Agent: firefox/111" https://httpsbin.org/get)
 ```
 
-As we can see, the User-Agent ist stored in the header map but where is the Accept-Encoding header? If you look closely at the `Req.Request` struct, you can see that a new request step was added (`&Req.Steps.compressed/1`). `CurlReq` tries to use/translate the native functionalities of the underlying HTTP client, in this case `Req`.
+As we can see, the User-Agent ist stored in the header map but where is the Accept-Encoding header? If you look closely at the `Req.Request` struct, you can see that the request has `compressed: true` in its options. `CurlReq` tries to use/translate the native functionalities of the underlying HTTP client, in this case `Req`.
 
 ## From Req to cURL
 
